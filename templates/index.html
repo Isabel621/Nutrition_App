@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Prediksi Kelayakan Pakan</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
     <style>
         body {
             padding: 20px;
@@ -42,15 +43,36 @@
         }
         .confidence-bar {
             height: 100%;
-            background-color: #17a2b8;
+        }
+        .confidence-layak {
+            background-color: #28a745;
+        }
+        .confidence-tidak-layak {
+            background-color: #dc3545;
         }
         h1 {
             color: #343a40;
             margin-bottom: 30px;
         }
-        /* Style untuk dropdown standar */
         .form-select {
             cursor: pointer;
+        }
+        .confidence-container {
+            margin-top: 15px;
+        }
+        .confidence-row {
+            margin-bottom: 10px;
+        }
+        .select2-container--default .select2-selection--single {
+            height: 38px;
+            padding: 5px;
+        }
+        .error-message {
+            color: #dc3545;
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 4px;
+            background-color: #f8d7da;
         }
     </style>
 </head>
@@ -63,18 +85,24 @@
                 <h5 class="card-title">Cek Kelayakan Pakan</h5>
                 <form id="predictionForm">
                     <div class="mb-3">
-                        <label for="feedSelect" class="form-label">Pilih Pakan Ternak</label>
+                        <label for="feedSelect" class="form-label">Pilih atau Cari Pakan Ternak</label>
                         <select class="form-select" id="feedSelect" required>
-                            <option value="" disabled selected>-- Pilih pakan dari daftar --</option>
+                            <option value="" disabled selected>-- Ketik untuk mencari pakan --</option>
                             {% for feed in all_feeds %}
                                 <option value="{{ feed }}">{{ feed }}</option>
                             {% endfor %}
                         </select>
-                        <div class="form-text">Klik dropdown untuk melihat pilihan</div>
+                        <div class="form-text">Ketik nama pakan untuk mencari</div>
                     </div>
                     <button type="submit" class="btn btn-primary">Prediksi Kelayakan</button>
                 </form>
             </div>
+        </div>
+        
+        <div id="errorContainer" class="error-message d-none">
+            <h5>Pakan Tidak Ditemukan</h5>
+            <p id="errorMessage"></p>
+            <p>Pastikan nama pakan yang Anda masukkan sudah benar atau coba dengan kata kunci lainnya.</p>
         </div>
         
         <div id="resultContainer" class="result-container d-none">
@@ -90,10 +118,19 @@
                 </div>
             </div>
             
-            <div class="mb-3">
-                <p><strong>Tingkat Kepercayaan:</strong> <span id="resultConfidence"></span></p>
-                <div class="confidence-meter">
-                    <div id="confidenceBar" class="confidence-bar" style="width: 0%"></div>
+            <div class="confidence-container">
+                <h5>Tingkat Kepercayaan:</h5>
+                <div class="confidence-row">
+                    <p>Layak: <span id="confidenceLayakValue"></span></p>
+                    <div class="confidence-meter">
+                        <div id="confidenceLayakBar" class="confidence-bar confidence-layak" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="confidence-row">
+                    <p>Tidak Layak: <span id="confidenceTidakLayakValue"></span></p>
+                    <div class="confidence-meter">
+                        <div id="confidenceTidakLayakBar" class="confidence-bar confidence-tidak-layak" style="width: 0%"></div>
+                    </div>
                 </div>
             </div>
             
@@ -139,7 +176,23 @@
         </div>
     </div>
 
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
     <script>
+        $(document).ready(function() {
+            // Inisialisasi Select2 dengan pencarian
+            $('#feedSelect').select2({
+                placeholder: "Ketik untuk mencari pakan...",
+                allowClear: true,
+                width: '100%'
+            });
+            
+            // Fungsi untuk mencari pakan secara real-time
+            $('#feedSelect').on('select2:open', function() {
+                $('.select2-search__field').attr('placeholder', 'Ketik nama pakan...');
+            });
+        });
+
         document.getElementById('predictionForm').addEventListener('submit', function(e) {
             e.preventDefault();
             
@@ -155,6 +208,10 @@
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Memproses...';
             
+            // Sembunyikan hasil sebelumnya
+            document.getElementById('resultContainer').classList.add('d-none');
+            document.getElementById('errorContainer').classList.add('d-none');
+            
             fetch('/predict', {
                 method: 'POST',
                 headers: {
@@ -168,20 +225,36 @@
                 submitBtn.textContent = 'Prediksi Kelayakan';
                 
                 if (data.error) {
-                    alert(data.error + (data.suggestion ? '\n' + data.suggestion : ''));
+                    // Tampilkan pesan error
+                    const errorContainer = document.getElementById('errorContainer');
+                    const errorMessage = document.getElementById('errorMessage');
+                    
+                    errorMessage.textContent = data.error + (data.suggestion ? '. ' + data.suggestion : '');
+                    errorContainer.classList.remove('d-none');
+                    
+                    // Scroll ke error
+                    errorContainer.scrollIntoView({ behavior: 'smooth' });
                     return;
                 }
                 
+                // Tampilkan hasil prediksi
                 document.getElementById('resultFeedName').textContent = data.feed_name;
                 
                 const predictionBadge = document.getElementById('resultPrediction');
                 predictionBadge.textContent = data.prediction;
                 predictionBadge.className = 'badge ' + (data.prediction === 'Layak' ? 'bg-success' : 'bg-danger');
                 
-                const confidencePercent = (data.confidence * 100).toFixed(2);
-                document.getElementById('resultConfidence').textContent = confidencePercent + '%';
-                document.getElementById('confidenceBar').style.width = confidencePercent + '%';
+                // Tampilkan confidence score untuk kedua kelas
+                const layakPercent = (data.confidence.Layak * 100).toFixed(2);
+                const tidakLayakPercent = (data.confidence['Tidak Layak'] * 100).toFixed(2);
                 
+                document.getElementById('confidenceLayakValue').textContent = layakPercent + '%';
+                document.getElementById('confidenceTidakLayakValue').textContent = tidakLayakPercent + '%';
+                
+                document.getElementById('confidenceLayakBar').style.width = layakPercent + '%';
+                document.getElementById('confidenceTidakLayakBar').style.width = tidakLayakPercent + '%';
+                
+                // Tampilkan detail nutrisi
                 document.getElementById('kadarAir').textContent = data.features['Kadar Air (%)'] + '%';
                 document.getElementById('protein').textContent = data.features['Protein (%)'] + '%';
                 document.getElementById('lemak').textContent = data.features['Lemak (%)'] + '%';
@@ -190,6 +263,7 @@
                 document.getElementById('kalsium').textContent = data.features['Kalsium (%)'] + '%';
                 document.getElementById('fosfor').textContent = data.features['Fosfor (%)'] + '%';
                 
+                // Tampilkan container hasil dengan style sesuai prediksi
                 const resultContainer = document.getElementById('resultContainer');
                 resultContainer.classList.remove('d-none', 'layak', 'tidak-layak');
                 
@@ -199,6 +273,7 @@
                     resultContainer.classList.add('tidak-layak');
                 }
                 
+                // Scroll ke hasil
                 resultContainer.scrollIntoView({ behavior: 'smooth' });
             })
             .catch(error => {
